@@ -1,0 +1,61 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: devmatch-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: devmatch
+      POSTGRES_PASSWORD: devmatch
+      POSTGRES_DB: devmatch
+    # Host port 5433 to avoid clashing with a local Postgres already on 5432.
+    ports:
+      - '5433:5432'
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U devmatch']
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    container_name: devmatch-redis
+    restart: unless-stopped
+    command: ['redis-server', '--appendonly', 'yes']
+    ports:
+      - '6379:6379'
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  # coturn — WebRTC TURN/STUN (Phase 3). Started only with: docker compose --profile turn up
+  # TURN needs many ports; host networking is required for relay to work properly (Linux).
+  # On macOS/Windows Docker, host networking is limited — deploy coturn on a Linux host/EC2.
+  coturn:
+    image: coturn/coturn:4.6.2
+    container_name: devmatch-coturn
+    profiles: ['turn']
+    network_mode: host
+    restart: unless-stopped
+    command:
+      - -n
+      - --log-file=stdout
+      - --listening-port=3478
+      - --min-port=49160
+      - --max-port=49200
+      - --realm=devmatch.local
+      - --fingerprint
+      - --use-auth-secret
+      - --static-auth-secret=${TURN_SECRET:-dev-turn-secret-change-me-please}
+      - --no-cli
+      - --no-tls
+      - --no-dtls
+
+volumes:
+  postgres_data:
+  redis_data:

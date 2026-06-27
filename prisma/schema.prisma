@@ -1,0 +1,197 @@
+// DevMatch — Prisma schema
+// Mirrors §6 of DESIGN.md. We deliberately store NO chat/audio/video content,
+// only the metadata needed for auth, matching, safety and abuse handling.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ─────────────────────────── Enums ───────────────────────────
+
+enum OAuthProvider {
+  github
+  google
+  email
+}
+
+enum Role {
+  frontend
+  backend
+  fullstack
+  devops
+  ml
+  mobile
+  design
+  student
+  other
+}
+
+enum SessionEndReason {
+  next
+  disconnect
+  reported
+  banned
+}
+
+enum ReportReason {
+  harassment
+  nsfw
+  spam
+  underage
+  other
+}
+
+enum ReportStatus {
+  open
+  reviewed
+  actioned
+  dismissed
+}
+
+enum BanIssuer {
+  auto
+  admin
+}
+
+// ─────────────────────────── Models ───────────────────────────
+
+model User {
+  id            String        @id @default(uuid())
+  email         String        @unique
+  oauthProvider OAuthProvider @map("oauth_provider")
+  oauthId       String?       @map("oauth_id")
+  passwordHash  String?       @map("password_hash") // argon2id; only for email signups
+  ageVerified   Boolean       @default(false) @map("age_verified")
+  isBanned      Boolean       @default(false) @map("is_banned")
+  createdAt     DateTime      @default(now()) @map("created_at")
+  updatedAt     DateTime      @updatedAt @map("updated_at")
+  deletedAt     DateTime?     @map("deleted_at") // soft delete for GDPR
+
+  profile        Profile?
+  refreshTokens  RefreshToken[]
+  reportsMade    Report[]       @relation("reporter")
+  reportsAgainst Report[]       @relation("reported")
+  blocksMade     Block[]        @relation("blocker")
+  blocksAgainst  Block[]        @relation("blocked")
+  bans           Ban[]
+  sessionsAsA    Session[]      @relation("userA")
+  sessionsAsB    Session[]      @relation("userB")
+
+  @@index([oauthProvider, oauthId])
+  @@map("users")
+}
+
+model Profile {
+  userId       String   @id @map("user_id")
+  displayName  String   @map("display_name")
+  techStack    String[] @map("tech_stack")
+  role         Role     @default(other)
+  interestedIn String[] @map("interested_in")
+  region       String
+  languages    String[] @default([])
+  githubHandle String?  @map("github_handle")
+  xHandle      String?  @map("x_handle")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([region])
+  @@map("profiles")
+}
+
+// Rotating refresh tokens (Phase 1). We store a hash, never the raw token.
+model RefreshToken {
+  id        String    @id @default(uuid())
+  userId    String    @map("user_id")
+  tokenHash String    @unique @map("token_hash")
+  expiresAt DateTime  @map("expires_at")
+  revokedAt DateTime? @map("revoked_at")
+  createdAt DateTime  @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("refresh_tokens")
+}
+
+// A completed match — metadata only, for safety/audit. NOT chat content.
+model Session {
+  id        String           @id @default(uuid())
+  userAId   String           @map("user_a")
+  userBId   String           @map("user_b")
+  startedAt DateTime         @default(now()) @map("started_at")
+  endedAt   DateTime?        @map("ended_at")
+  endReason SessionEndReason? @map("end_reason")
+
+  userA   User     @relation("userA", fields: [userAId], references: [id])
+  userB   User     @relation("userB", fields: [userBId], references: [id])
+  reports Report[]
+
+  @@index([userAId])
+  @@index([userBId])
+  @@map("sessions")
+}
+
+model Report {
+  id         String       @id @default(uuid())
+  reporterId String       @map("reporter_id")
+  reportedId String       @map("reported_id")
+  sessionId  String?      @map("session_id")
+  reason     ReportReason
+  details    String?
+  status     ReportStatus @default(open)
+  createdAt  DateTime     @default(now()) @map("created_at")
+
+  reporter User     @relation("reporter", fields: [reporterId], references: [id])
+  reported User     @relation("reported", fields: [reportedId], references: [id])
+  session  Session? @relation(fields: [sessionId], references: [id])
+
+  @@index([reportedId])
+  @@index([status])
+  @@map("reports")
+}
+
+model Block {
+  blockerId String   @map("blocker_id")
+  blockedId String   @map("blocked_id")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  blocker User @relation("blocker", fields: [blockerId], references: [id], onDelete: Cascade)
+  blocked User @relation("blocked", fields: [blockedId], references: [id], onDelete: Cascade)
+
+  @@id([blockerId, blockedId])
+  @@index([blockerId])
+  @@map("blocks")
+}
+
+model Ban {
+  id        String    @id @default(uuid())
+  userId    String    @map("user_id")
+  reason    String
+  issuedBy  BanIssuer @map("issued_by")
+  expiresAt DateTime? @map("expires_at") // null = permanent
+  createdAt DateTime  @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("bans")
+}
+
+model AuditLog {
+  id        String   @id @default(uuid())
+  actorId   String?  @map("actor_id")
+  action    String
+  target    String?
+  metadata  Json?
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@index([actorId])
+  @@index([action])
+  @@map("audit_logs")
+}

@@ -1,0 +1,10 @@
+# Caddy reverse proxy with automatic HTTPS (Let's Encrypt).
+# Replace api.yourdomain.com with your real API hostname. Caddy auto-provisions the TLS
+# cert as long as this hostname's DNS A record points at this box and ports 80/443 are open.
+#
+# WebSocket upgrades (Socket.IO) are proxied transparently — no extra config needed.
+
+api.yourdomain.com {
+	encode zstd gzip
+	reverse_proxy api:3000
+}

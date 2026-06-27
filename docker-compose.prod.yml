@@ -1,0 +1,83 @@
+# Production stack — runs the whole backend on a single EC2 host.
+#   docker compose -f docker-compose.prod.yml up -d --build
+#
+# To save AWS credits you can instead point DATABASE_URL/REDIS_URL at managed/free tiers
+# (RDS/Supabase, ElastiCache/Upstash) and delete the postgres/redis services below.
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-devmatch}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set a strong POSTGRES_PASSWORD in .env.production}
+      POSTGRES_DB: ${POSTGRES_DB:-devmatch}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U ${POSTGRES_USER:-devmatch}']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    # No host port — only the api container reaches it over the internal network.
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ['redis-server', '--appendonly', 'yes']
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  api:
+    build: .
+    restart: unless-stopped
+    env_file: .env.production
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    # Apply DB migrations, then start. Prisma CLI ships in the prod image now.
+    command: ['sh', '-c', 'npx prisma migrate deploy && node dist/main.js']
+    expose:
+      - '3000' # internal only; Caddy terminates TLS and proxies to it
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on: [api]
+    ports:
+      - '80:80'
+      - '443:443'
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+  # WebRTC TURN/STUN. Host networking so relay ports work. external-ip = the EC2 public IP.
+  coturn:
+    image: coturn/coturn:4.6.2
+    restart: unless-stopped
+    network_mode: host
+    command:
+      - -n
+      - --log-file=stdout
+      - --listening-port=3478
+      - --min-port=49160
+      - --max-port=49200
+      - --realm=${TURN_REALM:-devmatch}
+      - --fingerprint
+      - --use-auth-secret
+      - --static-auth-secret=${TURN_SECRET:?set TURN_SECRET in .env.production}
+      - --external-ip=${PUBLIC_IP:?set PUBLIC_IP to the EC2 public IP}
+      - --no-cli
+      - --no-tls
+      - --no-dtls
+
+volumes:
+  postgres_data:
+  redis_data:
+  caddy_data:
+  caddy_config:

@@ -1,0 +1,33 @@
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+build/
+*.tsbuildinfo
+
+# Environment & secrets — ignore every .env* EXCEPT the committed *.example templates
+.env
+.env.*
+!.env.example
+!.env.production.example
+*.pem
+*.key
+
+# Logs
+logs/
+*.log
+npm-debug.log*
+
+# Test / coverage
+coverage/
+.nyc_output/
+
+# Prisma
+prisma/*.db
+
+# OS / editor
+.DS_Store
+.idea/
+.vscode/
+*.swp
